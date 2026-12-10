@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# wichita_start - simulate GPS at Wichita, KS, at the current time, with
+# keyboard control (w=N, s=S, d=E, a=W, q=quit). Minimum TX gain.
+# Cabled only, with ~50 dB attenuation to the receiver. Never radiate.
+# Needs the local gpssim.c patch that accepts a start time up to 1 h past
+# the newest ephemeris (the ESA file always lags real time).
+# Extra bladegps options can be appended, e.g.:  ./wichita_start -d 600
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+# Refresh the nav file every run (ESA adds a new hour's ephemerides hourly).
+# If the download fails, fall back to the existing file.
+./get_current_sky || { echo "WARNING: could not refresh nav file; using existing brdc/brdc_latest.n"; }
+[[ -e brdc/brdc_latest.n ]] || { echo "ERROR: no brdc/brdc_latest.n"; exit 1; }
+NOW=$(date -u +%Y/%m/%d,%H:%M:%S)
+echo "Wichita, KS  37.6872,-97.3301,400 m  start ${NOW} UTC  nav $(readlink -f brdc/brdc_latest.n)"
+exec ./bladegps -e brdc/brdc_latest.n -t "$NOW" -l 37.6872,-97.3301,400 -i -a 0 "$@"

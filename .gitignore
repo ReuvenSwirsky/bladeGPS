@@ -55,3 +55,7 @@ external/
 
 # Makefile
 *.d
+
+# Nav files downloaded by get_current_sky / get_brdc.sh
+brdc/brdc_latest.n
+brdc/brdc*.[0-9][0-9]n

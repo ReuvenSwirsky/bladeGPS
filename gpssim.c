@@ -2269,7 +2269,7 @@ void *gps_task(void *arg)
 		}
 		else
 		{
-			if (subGpsTime(g0, gmin)<0.0 || subGpsTime(gmax, g0)<0.0)
+			if (subGpsTime(g0, gmin)<0.0 || subGpsTime(gmax, g0)<=-SECONDS_IN_HOUR) // local: allow start up to 1 h past newest ephemeris
 			{
 				printf("ERROR: Invalid start time.\n");
 				printf("tmin = %4d/%02d/%02d,%02d:%02d:%02.0f (%d:%.0f)\n", 
