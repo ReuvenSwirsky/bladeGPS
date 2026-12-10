@@ -4,6 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#ifndef EPH_SLACK_SEC
+#define EPH_SLACK_SEC (3.0*3600.0) // local: max age of newest ephemeris at start
+#endif
 
 #include <time.h>
 #include <omp.h>
@@ -2269,7 +2272,7 @@ void *gps_task(void *arg)
 		}
 		else
 		{
-			if (subGpsTime(g0, gmin)<0.0 || subGpsTime(gmax, g0)<=-SECONDS_IN_HOUR) // local: allow start up to 1 h past newest ephemeris
+			if (subGpsTime(g0, gmin)<0.0 || subGpsTime(gmax, g0)<=-EPH_SLACK_SEC) // local: allow start up to EPH_SLACK_SEC past newest ephemeris
 			{
 				printf("ERROR: Invalid start time.\n");
 				printf("tmin = %4d/%02d/%02d,%02d:%02d:%02.0f (%d:%.0f)\n", 
@@ -2296,23 +2299,26 @@ void *gps_task(void *arg)
 	// Select the current set of ephemerides
 	ieph = -1;
 
-	for (i=0; i<neph; i++)
+	// local: pick the ephemeris set whose toc is nearest the start time,
+	// accepting sets up to EPH_SLACK_SEC old (ESA's live file lags real time)
 	{
-		for (sv=0; sv<MAX_SAT; sv++)
+		double bestdt = 1e99;
+		for (i=0; i<neph; i++)
 		{
-			if (eph[i][sv].vflg == 1)
+			for (sv=0; sv<MAX_SAT; sv++)
 			{
-				dt = subGpsTime(g0, eph[i][sv].toc);
-				if (dt>=-SECONDS_IN_HOUR && dt<SECONDS_IN_HOUR)
+				if (eph[i][sv].vflg == 1)
 				{
-					ieph = i;
+					dt = subGpsTime(g0, eph[i][sv].toc);
+					if (dt>=-SECONDS_IN_HOUR && dt<EPH_SLACK_SEC && fabs(dt)<bestdt)
+					{
+						bestdt = fabs(dt);
+						ieph = i;
+					}
 					break;
 				}
 			}
 		}
-
-		if (ieph>=0) // ieph has been set
-			break;
 	}
 
 	if (ieph == -1)
@@ -2693,8 +2699,26 @@ void *gps_task(void *arg)
 		// Update receiver time
 		grx = incGpsTime(grx, 0.1);
 
-		// Update time counter
-		printf("\rTime into run = %4.1f", subGpsTime(grx, g0));
+		// Update time counter (with live position feedback in interactive mode)
+		if (interactive)
+		{
+			static const char *dirname[] = {"STOP ", "NORTH", "SOUTH", "EAST ", "WEST "};
+			double llh_now[3], dx[3], dn, de;
+			int di = (direction>=NORTH && direction<=WEST && velocity>0.0) ? direction : 0;
+
+			dx[0] = xyz[iumd][0] - xyz[0][0];
+			dx[1] = xyz[iumd][1] - xyz[0][1];
+			dx[2] = xyz[iumd][2] - xyz[0][2];
+			dn = tmat[0][0]*dx[0] + tmat[0][1]*dx[1] + tmat[0][2]*dx[2];
+			de = tmat[1][0]*dx[0] + tmat[1][1]*dx[1] + tmat[1][2]*dx[2];
+			xyz2llh(xyz[iumd], llh_now);
+
+			printf("\rT+%6.1fs  %s %3.1f m/s  lat %10.6f lon %11.6f  N %+8.1f m  E %+8.1f m  ",
+				subGpsTime(grx, g0), dirname[di], (velocity>0.0)?velocity:0.0,
+				llh_now[0]*R2D, llh_now[1]*R2D, dn, de);
+		}
+		else
+			printf("\rTime into run = %4.1f", subGpsTime(grx, g0));
 		fflush(stdout);
 	}
 	
