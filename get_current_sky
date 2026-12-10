@@ -1,17 +1,52 @@
 #!/usr/bin/env bash
 # get_current_sky - download today's GPS broadcast ephemeris (RINEX 2 nav)
 # from ESA GSSC and point brdc/brdc_latest.n at it.
+# "Today" is the UTC date (it rolls over at 00:00 UTC = 4 PM Pacific).
 # ESA updates today's file through the day, so re-run before each session.
-set -euo pipefail
+# If today's file is not posted yet (e.g. just after 00:00 UTC), the previous
+# UTC day's file is used instead, and the script says so.
+set -uo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
-Y=$(date -u +%Y); D=$(date -u +%j); YY=$(date -u +%y)
-F="brdc${D}0.${YY}n"
-URL="ftp://gssc.esa.int/gnss/data/daily/${Y}/${D}/${F}.gz"
-echo "Downloading ${URL} ..."
-curl -f -S -s --connect-timeout 20 --max-time 300 -o "brdc/${F}.gz.part" "$URL"
-gzip -t "brdc/${F}.gz.part"
-mv -f "brdc/${F}.gz.part" "brdc/${F}.gz"
-gzip -df "brdc/${F}.gz"
-ln -sf "$F" brdc/brdc_latest.n
-SATS=$(grep -cE '^ ?[0-9]+ [0-9]{2} +[0-9]+ +[0-9]+ ' "brdc/${F}" || true)
-echo "Saved brdc/${F} (${SATS} ephemeris records); brdc/brdc_latest.n -> ${F}"
+
+# fetch_day DAYS_AGO -> 0 if the file was downloaded and unpacked into brdc/
+fetch_day() {
+    local ago=$1 Y D YY F url
+    Y=$(date -u -d "${ago} days ago" +%Y)
+    D=$(date -u -d "${ago} days ago" +%j)
+    YY=$(date -u -d "${ago} days ago" +%y)
+    F="brdc${D}0.${YY}n"
+    for url in "ftp://gssc.esa.int/gnss/data/daily/${Y}/${D}/${F}.gz" \
+               "ftp://gssc.esa.int/gnss/data/daily/${Y}/brdc/${F}.gz"; do
+        echo "Downloading ${url} ..."
+        rm -f "brdc/${F}.gz.part"
+        if curl -f -S -s --connect-timeout 20 --max-time 300 -o "brdc/${F}.gz.part" "$url" \
+           && gzip -t "brdc/${F}.gz.part" 2>/dev/null; then
+            mv -f "brdc/${F}.gz.part" "brdc/${F}.gz"
+            gzip -df "brdc/${F}.gz"
+            SAVED="$F"; SAVED_UTC=$(date -u -d "${ago} days ago" +%Y-%m-%d)
+            return 0
+        fi
+        rm -f "brdc/${F}.gz.part"
+        echo "  Not available."
+    done
+    return 1
+}
+
+mkdir -p brdc
+TODAY_UTC=$(date -u +%Y-%m-%d)
+if fetch_day 0; then
+    FALLBACK=0
+elif fetch_day 1; then
+    FALLBACK=1
+else
+    echo "ERROR: neither today's (${TODAY_UTC} UTC) nor the previous UTC day's ESA nav file could be downloaded." >&2
+    exit 1
+fi
+
+ln -sfn "$SAVED" brdc/brdc_latest.n
+SATS=$(grep -cE '^ ?[0-9]+ [0-9]{2} +[0-9]+ +[0-9]+ ' "brdc/${SAVED}" || true)
+echo "Saved brdc/${SAVED} (${SATS} ephemeris records); brdc/brdc_latest.n -> ${SAVED}"
+if [[ $FALLBACK -eq 1 ]]; then
+    echo "NOTE: today's ESA file (${TODAY_UTC} UTC) is not available yet, so the previous UTC day's file (${SAVED_UTC}) is used."
+    echo "      bladegps accepts ephemeris up to 3 h old, so this is fine shortly after 00:00 UTC."
+fi
